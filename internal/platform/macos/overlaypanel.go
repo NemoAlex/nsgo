@@ -272,11 +272,14 @@ func (s *surface) openOverlayPanel(root, v *view) {
 	overlayPanels = append(overlayPanels, p)
 	p.place()
 	v.reblendSubtree()
-	// A child window stays above its parent and moves with it.
 	const above = 1
 	p.ordering = true
 	s.window.Send(sel("addChildWindow:ordered:"), panel, above)
-	panel.Send(sel("orderFront:"), objc.ID(0))
+	// Adding the child already shows it above its owner. Bringing a
+	// tooltip to the front would raise its owner over other windows too.
+	if v.viewProps().PointerEvents != driver.PointerEventsNone {
+		panel.Send(sel("orderFront:"), objc.ID(0))
+	}
 	p.ordering = false
 	if focused != 0 {
 		prev := s.focusRequest

@@ -922,3 +922,77 @@ func screenshotShowsOverlayPanels(t *testing.T) {
 	}
 	t.Fatal("the capture does not show the overlay's panel over the window")
 }
+
+// A tooltip over an exposed part of a background window must not bring
+// that window in front of a dialog the user is working in.
+func TestOverlayPanelKeepsOwnerBehindDialog(t *testing.T) {
+	onMain(func() {
+		loadAppKit()
+		pool := objc.ID(apple.Class("NSAutoreleasePool")).Send(selNew)
+		defer pool.Send(sel("drain"))
+		owner, dialog := newTestNSWindow(), newTestNSWindow()
+		defer func() {
+			for _, w := range []objc.ID{dialog, owner} {
+				w.Send(sel("close"))
+				w.Send(selRelease)
+			}
+		}()
+		var scope *core.Scope
+		var show *core.Signal[bool]
+		ev := NewView(func(cx *core.Scope) core.Node {
+			scope = cx
+			show = core.NewSignal(cx, false)
+			var anchor core.Ref
+			return core.View{Children: []core.Node{
+				core.View{Ref: &anchor, Style: core.Style{Width: core.Pt(40), Height: core.Pt(20)}},
+				core.Show{When: show.Get, Then: func(*core.Scope) core.Node {
+					return core.Overlay{Anchor: &anchor, PointerEvents: core.PointerEventsNone,
+						Style: core.Style{Width: core.Pt(60), Height: core.Pt(24)}}
+				}},
+			}}
+		}, Options{Width: 200, Height: 100})
+		defer ev.Close()
+		owner.Send(sel("setContentView:"), objc.ID(ev.Handle()))
+		owner.Send(sel("center"))
+		owner.Send(sel("orderFrontRegardless"))
+		if !pumpAppUntil(func() bool { return ev.s.rootView() != nil }, 3*time.Second) {
+			t.Fatal("owner did not mount")
+		}
+		frame := objc.Send[apple.CGRect](owner, selFrame)
+		dialog.Send(sel("setFrameOrigin:"), apple.CGPoint{X: frame.Origin.X + 100, Y: frame.Origin.Y})
+		app := nsApp()
+		policy := objc.Send[int](app, sel("activationPolicy"))
+		app.Send(sel("setActivationPolicy:"), policyRegular)
+		defer app.Send(sel("setActivationPolicy:"), policy)
+		app.Send(sel("activateIgnoringOtherApps:"), true)
+		dialog.Send(sel("makeKeyAndOrderFront:"), objc.ID(0))
+		if !pumpAppUntil(func() bool {
+			return objc.Send[bool](app, sel("isActive")) && objc.Send[bool](dialog, sel("isKeyWindow"))
+		}, 2*time.Second) {
+			t.Skip("a live session is needed to make the dialog key")
+		}
+		inFront := func() bool {
+			return objc.Send[int](dialog, sel("orderedIndex")) < objc.Send[int](owner, sel("orderedIndex"))
+		}
+		if !inFront() {
+			t.Fatal("dialog did not open in front of the owner")
+		}
+		scope.Post(func() { show.Set(true) })
+		if !pumpAppUntil(func() bool {
+			for _, p := range overlayPanels {
+				if p.s == ev.s && objc.Send[bool](p.panel, sel("isVisible")) {
+					return true
+				}
+			}
+			return false
+		}, 3*time.Second) {
+			t.Fatal("tooltip panel did not appear")
+		}
+		if !inFront() {
+			t.Error("showing a tooltip raised its owner above the dialog")
+		}
+		if !objc.Send[bool](dialog, sel("isKeyWindow")) {
+			t.Error("showing a tooltip took the keyboard from the dialog")
+		}
+	})
+}
