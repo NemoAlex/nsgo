@@ -272,11 +272,11 @@ func (s *surface) openOverlayPanel(root, v *view) {
 	overlayPanels = append(overlayPanels, p)
 	p.place()
 	v.reblendSubtree()
-	// A child window stays above its parent and moves with it.
+	// AppKit shows the child above its owner. Ordering it to the front
+	// as well would raise the owner over other windows on hover.
 	const above = 1
 	p.ordering = true
 	s.window.Send(sel("addChildWindow:ordered:"), panel, above)
-	panel.Send(sel("orderFront:"), objc.ID(0))
 	p.ordering = false
 	if focused != 0 {
 		prev := s.focusRequest
